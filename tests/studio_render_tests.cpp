@@ -338,7 +338,82 @@ static void test_sculpt_stroke_reprojects_when_preview_dimensions_change() {
     assert(dabs.size() == 1 && dabs.front().x > 0.4 && dabs.front().y == 0.5);
 }
 
-static void test_expensive_preview_adapts_but_analysis_keeps_resolution() {
+static void test_playback_preserves_resolution_without_sky_jitter() {
+    StudioState state(make_solar_system_project(), "stable-preview.json");
+    state.playback_detail = 0;
+    state.render.width = 128;
+    state.render.height = 96;
+    state.session.begin_simulation();
+    StudioRenderPipeline pipeline([](const StudioRenderRequest& request) {
+        // Isolate the sky: moving atmospheric halos can color pixels that have
+        // no opaque body ID, so those are not stable background test pixels.
+        SceneSnapshot sky;
+        sky.time = request.input.snapshot.time;
+        auto frame = render_scene(request.input.project, sky, request.input.config);
+        // A slow render must not force playback into a blurry reduced grid.
+        frame.render_ms = request.input.config.width >= 48 ? 64 : 4;
+        return frame;
+    });
+    std::vector<std::uint8_t> settled_pixels;
+    std::vector<int> settled_ids;
+    for (int tick = 0; tick < 8; ++tick) {
+        state.session.step(.025);
+        const double time = state.session.snapshot().time;
+        pump_until(pipeline, state, tick*.1, [&] {
+            return state.frame_cache.displayed_input &&
+                   state.frame_cache.displayed_input->snapshot.time == time;
+        });
+        const auto& input = *state.frame_cache.displayed_input;
+        assert(state.frame_cache.preview && input.config.width == 128);
+        assert(input.config.height == 96);
+        if (tick >= 3) {
+            assert(input.config.width == 128 && input.config.height == 96);
+            const auto& frame = *state.frame_cache.frame;
+            // Background locations are identical across consecutive moving frames.
+            if (!settled_pixels.empty()) {
+                for (std::size_t pixel = 0; pixel < frame.body_index.size(); ++pixel) {
+                    if (frame.body_index[pixel] >= 0 || settled_ids[pixel] >= 0) continue;
+                    for (int channel = 0; channel < 3; ++channel)
+                        assert(frame.image.rgb[pixel*3+channel] == settled_pixels[pixel*3+channel]);
+                }
+            }
+            settled_pixels = frame.image.rgb;
+            settled_ids = frame.body_index;
+        }
+    }
+    state.session.set_playing(false);
+    pump_until(pipeline, state, 2, [&] { return !state.frame_cache.preview; });
+    assert(state.frame_cache.displayed_input->config.width == 128);
+}
+
+static void test_fixed_playback_quality_levels_leave_analysis_unchanged() {
+    StudioState state(make_solar_system_project(), "playback-detail.json");
+    assert(state.playback_detail == 1);
+    state.render.width = 128; state.render.height = 96;
+    state.render.sampling = SamplingMode::MSAA4;
+    state.session.begin_simulation();
+    StudioRenderPipeline pipeline;
+    const int widths[] = {128, 102, 85};
+    for (int detail : {1, 2, 0}) {
+        state.playback_detail = detail;
+        state.session.step(.025);
+        const double time = state.session.snapshot().time;
+        pump_until(pipeline, state, 0, [&] {
+            return state.frame_cache.displayed_input &&
+                state.frame_cache.displayed_input->snapshot.time == time &&
+                state.frame_cache.displayed_input->config.width == widths[detail];
+        });
+        assert(state.frame_cache.preview);
+        assert(state.frame_cache.displayed_input->config.sampling == SamplingMode::Single);
+    }
+    state.playback_detail = 2;
+    state.inspect_pixel = true;
+    pump_until(pipeline, state, 1, [&] { return !state.frame_cache.preview; });
+    assert(state.frame_cache.displayed_input->config.width == 128);
+    assert(state.frame_cache.displayed_input->config.sampling == SamplingMode::MSAA4);
+}
+
+static void test_mouse_preview_has_fixed_size_and_analysis_keeps_resolution() {
     StudioState state(make_solar_system_project(), "adaptive.json");
     state.render.width=128;state.render.height=96;state.preview_interacting=true;
     StudioRenderPipeline pipeline([](const StudioRenderRequest& request) {
@@ -349,7 +424,7 @@ static void test_expensive_preview_adapts_but_analysis_keeps_resolution() {
     state.render.camera.yaw += .1;
     pump_until(pipeline,state,.1,[&]{return state.frame_cache.displayed_input &&
         state.frame_cache.displayed_input->config.camera.yaw==state.render.camera.yaw;});
-    assert(state.frame_cache.displayed_input->config.width <= 20);
+    assert(state.frame_cache.displayed_input->config.width == 64);
     assert(state.frame_cache.displayed_input->config.preview_mesh);
     state.preview_interacting=false;
     pump_until(pipeline,state,1,[&]{return !state.frame_cache.preview;});
@@ -562,7 +637,9 @@ int main() {
         assert(!studio_frame_can_interact(state));
     }
     std::cerr<<"Adaptive previews\n";
-    test_expensive_preview_adapts_but_analysis_keeps_resolution();
+    test_fixed_playback_quality_levels_leave_analysis_unchanged();
+    test_playback_preserves_resolution_without_sky_jitter();
+    test_mouse_preview_has_fixed_size_and_analysis_keeps_resolution();
     std::cerr<<"Seek and analysis\n";
     test_difference_waits_for_the_published_camera();
     test_difference_and_manual_inspection_share_the_same_trace();

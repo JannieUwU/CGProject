@@ -240,7 +240,6 @@ struct StudioRenderPipeline::Impl {
     std::uint64_t published = 0;
     std::uint64_t history_revision=0;
     bool in_flight = false;
-    double preview_scale = .5;
 
     explicit Impl(StudioRenderWorker::RenderFunction render) : worker(std::move(render)) {}
 };
@@ -288,10 +287,6 @@ const RenderFrame& StudioRenderPipeline::update(StudioState& state,
                 }
                 state.notice = pipeline.error_notice;
             } else {
-                if (completed->request.preview && completed->frame->render_ms > 0) {
-                    const double previous = double(completed->request.input.config.width) / input.config.width;
-                    pipeline.preview_scale = std::clamp(previous * std::sqrt(16.0 / completed->frame->render_ms), .125, .5);
-                }
                 cache.request_to_display_ms = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - completed->request.submitted_at).count();
                 if (completed->request.measuring && state.measurement.running &&
@@ -339,8 +334,11 @@ const RenderFrame& StudioRenderPipeline::update(StudioState& state,
     request.measuring = state.measurement.running;
     if (request.measuring) request.input.config.trace_process = false;
     if (preview) {
-        request.input.config.width = std::max(1, int(input.config.width * pipeline.preview_scale));
-        request.input.config.height = std::max(1, int(input.config.height * pipeline.preview_scale));
+        // Fixed user-selected quality, never a per-frame timing feedback loop.
+        const double scale = state.preview_interacting || state.camera_transition ? .5
+            : playing ? (state.playback_detail == 0 ? 1.0 : state.playback_detail == 2 ? 2.0/3.0 : .8) : 1.0;
+        request.input.config.width = std::max(1, int(std::lround(input.config.width * scale)));
+        request.input.config.height = std::max(1, int(std::lround(input.config.height * scale)));
         request.input.config.sampling = SamplingMode::Single;
         request.input.config.preview_mesh = true;
     }

@@ -644,6 +644,42 @@ bool choose_msaa_point(const raster_detail::TriangleCoverage& coverage,const std
     return found;
 }
 
+// One exact sky image per rendering thread. Translation and simulation time do
+// not change distant star directions; rotation, roll and viewport size do.
+const std::vector<Color>& background_pixels(const RenderConfig& config, Vec3 view, Vec3 right, Vec3 up,
+                                           double image_scale) {
+    struct Cache {
+        int width = -1, height = -1;
+        bool celestial = false;
+        std::array<double,3> orientation{};
+        std::vector<Color> pixels;
+    };
+    static thread_local Cache cache;
+    const std::array<double,3> orientation = config.celestial_sky
+        ? std::array<double,3>{config.camera.yaw, config.camera.pitch, config.camera.roll}
+        : std::array<double,3>{};
+    if (cache.width == config.width && cache.height == config.height &&
+        cache.celestial == config.celestial_sky && cache.orientation == orientation) return cache.pixels;
+    cache.pixels.resize(static_cast<std::size_t>(config.width) * config.height);
+    for (int y = 0; y < config.height; ++y) for (int x = 0; x < config.width; ++x) {
+        const double vx = (x + 0.5 - config.width * 0.5) / config.width;
+        const double vy = (y + 0.5 - config.height * 0.5) / config.height;
+        const double vignette = 1.0 - 0.38 * std::min(1.0, vx * vx + vy * vy);
+        Color background = scale({0.0036, 0.0054, 0.008}, vignette);
+        if (hash(x, y, 97u) > 0.99988) background = {0.26, 0.29, 0.34};
+        if (config.celestial_sky) {
+            const auto direction = normalize(view*-1 + right*((x+.5-config.width*.5)/image_scale) +
+                                             up*((config.height*.5-y-.5)/image_scale));
+            const auto sky = directional_sky(direction, 1/image_scale);
+            background = {sky[0],sky[1],sky[2]};
+        }
+        cache.pixels[static_cast<std::size_t>(y)*config.width+x] = background;
+    }
+    cache.width = config.width; cache.height = config.height;
+    cache.celestial = config.celestial_sky; cache.orientation = orientation;
+    return cache.pixels;
+}
+
 class Rasterizer {
 public:
     Rasterizer(const Project& project, const RenderConfig& config)
@@ -669,23 +705,10 @@ public:
         camera_position_ = Vec3{config.camera.target.x, config.camera.target.y, config.camera.target.z} +
                            view_direction_ * distance_;
         image_scale_ = config.height / (2.0 * half_fov_tangent);
-        for (int y = 0; y < config.height; ++y) {
-            for (int x = 0; x < config.width; ++x) {
-                const double vx = (x + 0.5 - config.width * 0.5) / config.width;
-                const double vy = (y + 0.5 - config.height * 0.5) / config.height;
-                const double vignette = 1.0 - 0.38 * std::min(1.0, vx * vx + vy * vy);
-                Color background = scale({0.0036, 0.0054, 0.008}, vignette);
-                if (hash(x, y, 97u) > 0.99988) background = {0.26, 0.29, 0.34};
-                if(config_.celestial_sky) {
-                    const auto direction=normalize(view_direction_*-1+right_*((x+.5-config.width*.5)/image_scale_)+up_*((config.height*.5-y-.5)/image_scale_));
-                    const auto sky=directional_sky(direction,1/image_scale_);background={sky[0],sky[1],sky[2]};
-                }
-                const std::size_t pixel = static_cast<std::size_t>(y) * config.width + x;
-                for (int sample = 0; sample < sample_count_; ++sample) {
-                    samples_[pixel * sample_count_ + sample].color = background;
-                }
-            }
-        }
+        const auto& background = background_pixels(config, view_direction_, right_, up_, image_scale_);
+        for (std::size_t pixel = 0; pixel < background.size(); ++pixel)
+            for (int sample = 0; sample < sample_count_; ++sample)
+                samples_[pixel * sample_count_ + sample].color = background[pixel];
         if (config_.trace_process && config_.trace_x >= 0) {
             const auto pixel = static_cast<std::size_t>(config_.trace_y) * config_.width + config_.trace_x;
             for (int s = 0; s < sample_count_; ++s)

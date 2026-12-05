@@ -152,6 +152,8 @@ struct StudioState {
     StudioWorkspace workspace=StudioWorkspace::Explore;
     bool navigation_open=true, inspector_open=false;
     bool settings_open=false;
+    // Fixed playback resolution preference; never changes analysis settings.
+    int playback_detail=1; // 0: Full, 1: Balanced (80%), 2: Smooth (2/3).
     bool show_featured=true;
     bool show_orbit_guides=true;
     std::array<char,96> body_filter{};

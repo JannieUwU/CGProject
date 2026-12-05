@@ -1400,6 +1400,10 @@ void draw_scene(StudioState& state, ImTextureID texture, const StudioRenderInput
     continue_row(button_width("View"));
     if(ImGui::Button("View"))ImGui::OpenPopup("##view-options");
     if(ImGui::BeginPopup("##view-options")) {
+    ImGui::SetNextItemWidth(180);
+    ImGui::Combo("Playback detail", &state.playback_detail,
+                 "Full (100%)\0Balanced (80%)\0Smooth (67%)\0");
+    ImGui::SetItemTooltip("Fixed playback quality: Balanced is the default. Full favors sharpness; Smooth favors frame rate. Paused and analysis views keep configured quality.");
     ImGui::Checkbox("Orbit guides",&state.show_orbit_guides);
     ImGui::SetItemTooltip("Instantaneous two-body ellipses, derived from current position and velocity. Not future trajectories.");
     if (state.session.project().solar_system && state.demos.active() == DemoPreset::None) {

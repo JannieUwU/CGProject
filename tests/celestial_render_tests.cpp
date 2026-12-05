@@ -9,6 +9,31 @@
 using namespace planet_sandbox;
 int main() {
     {
+        const auto project = make_solar_system_project();
+        SceneSnapshot sky;
+        RenderConfig c; c.width = 96; c.height = 72; c.celestial_sky = true;
+        c.camera.yaw = .37; c.camera.pitch = -.2; c.camera.roll = .15;
+        const auto first = render_scene(project, sky, c).image.rgb;
+        assert(render_scene(project, sky, c).image.rgb == first);
+        c.camera.target = {10, -8, 3}; sky.time = 200;
+        assert(render_scene(project, sky, c).image.rgb == first);
+        c.camera.yaw += .7;
+        assert(render_scene(project, sky, c).image.rgb != first);
+        c.camera.yaw = .37;
+        assert(render_scene(project, sky, c).image.rgb == first);
+        c.camera.roll += .5;
+        assert(render_scene(project, sky, c).image.rgb != first);
+        c.camera.roll = .15;
+        c.width = 120; c.height = 90;
+        render_scene(project, sky, c);
+        c.width = 96; c.height = 72;
+        assert(render_scene(project, sky, c).image.rgb == first);
+        c.celestial_sky = false;
+        assert(render_scene(project, sky, c).image.rgb != first);
+        c.celestial_sky = true;
+        assert(render_scene(project, sky, c).image.rgb == first);
+    }
+    {
         auto lunar=make_physical_solar_system_project(true);
         auto moon=lunar.bodies[9];moon.position={0,0,0};moon.radius=.5;moon.display_radius=.5;
         moon.rotation_period=0;moon.parent_id.clear();moon.appearance.clouds=0;moon.appearance.ring_width=0;
